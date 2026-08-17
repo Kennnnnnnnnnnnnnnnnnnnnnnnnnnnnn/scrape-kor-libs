@@ -1,8 +1,10 @@
 """
 화성시립도서관 스크래퍼
 https://www.hscitylib.or.kr
-- 전체 도서관을 대상으로 통합 검색합니다 (searchManageCodeArr 미지정).
+- 전체 도서관을 대상으로 통합 검색합니다.
+- 책 제목이 모두 영어이면 다국어/영어/다문화 자료실 도서를, 그렇지 않은 경우는 일반 자료실 도서를 필터링합니다.
 """
+import re
 import requests
 import urllib3
 from bs4 import BeautifulSoup
@@ -14,12 +16,24 @@ from .registry import register_scraper
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
+def _is_all_english(text: str) -> bool:
+    """책 제목에 한글이 없고 영문 알파벳이 포함되어 있으면 True"""
+    has_hangul = bool(re.search(r'[가-힣ㄱ-ㅎㅏ-ㅣ]', text))
+    has_alpha = bool(re.search(r'[a-zA-Z]', text))
+    return has_alpha and not has_hangul
+
+
+def _is_multilingual_room(location: str) -> bool:
+    """다국어/다문화/영어 자료실인지 여부"""
+    return any(k in location for k in ["다국어", "다문화", "영어"])
+
+
 class HwaseongScraper(LibraryScraper):
     """화성시립도서관 도서 검색"""
 
-    def __init__(self):
+    def __init__(self, region_name="화성시"):
         super().__init__(
-            region_name="화성",
+            region_name=region_name,
             base_url="https://www.hscitylib.or.kr/intro/menu/10003/program/30001/searchResultList.do"
         )
 
@@ -45,8 +59,9 @@ class HwaseongScraper(LibraryScraper):
             }
 
         all_books = []
-        total_count = 0
+        raw_total_count = 0
         page = 1
+        is_eng_query = _is_all_english(title)
 
         while True:
             params["currentPageNo"] = str(page)
@@ -56,7 +71,7 @@ class HwaseongScraper(LibraryScraper):
                 resp.raise_for_status()
             except requests.RequestException as e:
                 print(f"  [오류] 화성 도서관 접속 실패: {e}")
-                return total_count, all_books
+                return len(all_books), all_books
 
             soup = BeautifulSoup(resp.text, "html5lib")
 
@@ -67,8 +82,8 @@ class HwaseongScraper(LibraryScraper):
                     total_cnt_tag = soup.select_one(
                         "#searchForm > div:nth-of-type(2) > div > div:nth-of-type(1) > div > span"
                     )
-                total_count = int(total_cnt_tag.text.strip().replace(',', '')) if total_cnt_tag else 0
-                if total_count == 0:
+                raw_total_count = int(total_cnt_tag.text.strip().replace(',', '')) if total_cnt_tag else 0
+                if raw_total_count == 0:
                     return 0, []
 
             # 도서 목록 파싱
@@ -79,7 +94,7 @@ class HwaseongScraper(LibraryScraper):
             path_data = "div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1)"
 
             for item in book_items:
-                book = BookInfo(region="화성")
+                book = BookInfo(region="경기도")
 
                 title_tag = item.select_one(f"{path_data} > p > a")
                 if title_tag:
@@ -101,7 +116,6 @@ class HwaseongScraper(LibraryScraper):
                 if loc_tag:
                     loc_text = loc_tag.text.strip()
                     book.location = loc_text
-                    import re
                     match = re.search(r'\[(.+?)\]', loc_text)
                     if match:
                         lib_base = match.group(1).strip()
@@ -109,15 +123,25 @@ class HwaseongScraper(LibraryScraper):
                     else:
                         book.library = loc_text
 
-                all_books.append(book)
+                # 자료실 분기 필터링:
+                # 책 제목이 모두 영어이면 다국어 자료실, 그렇지 않은 경우는 일반 자료실
+                is_multi_room = _is_multilingual_room(book.location)
+                if is_eng_query:
+                    if is_multi_room:
+                        all_books.append(book)
+                else:
+                    if not is_multi_room:
+                        all_books.append(book)
 
             # 다음 페이지 필요 여부
-            if len(all_books) >= total_count:
+            current_scraped_items_count = page * 100
+            if current_scraped_items_count >= raw_total_count:
                 break
             page += 1
 
-        return total_count, all_books
+        return len(all_books), all_books
 
 
 # 레지스트리에 등록
-register_scraper("화성", HwaseongScraper)
+register_scraper("화성시", HwaseongScraper, metro_name="경기도")
+register_scraper("화성", HwaseongScraper, metro_name="경기도")
