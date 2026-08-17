@@ -12,8 +12,6 @@ from .registry import (
 from . import hwaseong
 from . import yongin
 from . import anyang
-from . import busan
-from . import jeju
 from . import seoullib
 from . import seongbuklib
 
@@ -25,10 +23,20 @@ from . import gyeonggi
 from . import goyang
 from . import seoul
 from . import incheon
-from . import others
-from . import jeonnam
-from . import chungnam
+from . import busan
+from . import daegu
+from . import gwangju
+from . import daejeon
+from . import ulsan
+from . import sejong
+from . import gangwon
 from . import chungbuk
+from . import chungnam
+from . import jeonbuk
+from . import jeonnam
+from . import gyeongbuk
+from . import gyeongnam
+from . import jeju
 
 
 def get_available_regions() -> list[str]:

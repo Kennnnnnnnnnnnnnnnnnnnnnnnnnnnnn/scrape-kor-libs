@@ -95,22 +95,48 @@ def register_scraper(region_name: str, scraper_class: type[LibraryScraper], metr
     _NAME_TO_METRO[region_name] = metro_name
 
 
+def _create_instance(scraper_cls: type[LibraryScraper], region_name: str) -> LibraryScraper:
+    try:
+        return scraper_cls(region_name=region_name)
+    except TypeError:
+        try:
+            return scraper_cls(region_name)
+        except TypeError:
+            return scraper_cls()
+
+
 def get_scraper(region_name: str, metro_name: str = "") -> LibraryScraper:
     """지역 이름(및 광역단위 이름)으로 스크래퍼 인스턴스를 반환합니다."""
-    # 1. 완벽 일치 검색
-    if metro_name and metro_name in _METRO_REGISTRY and region_name in _METRO_REGISTRY[metro_name]:
-        return _METRO_REGISTRY[metro_name][region_name](region_name=region_name)
+    # 0. metro_name이 없으면 _NAME_TO_METRO 또는 METRO_MAP에서 탐색
+    if not metro_name:
+        if region_name in _NAME_TO_METRO:
+            metro_name = _NAME_TO_METRO[region_name]
+        else:
+            metro_name = find_metro_by_region(region_name)
 
-    # 2. 광역 관계없이 region_name 찾기
+    # 1. 지정된 metro_name 내에서 완벽 일치 검색
+    if metro_name and metro_name in _METRO_REGISTRY:
+        sub_dict = _METRO_REGISTRY[metro_name]
+        if region_name in sub_dict:
+            return _create_instance(sub_dict[region_name], region_name)
+        for key, scraper_cls in sub_dict.items():
+            if key == region_name or key + "시" == region_name or key + "군" == region_name or key + "구" == region_name:
+                return _create_instance(scraper_cls, region_name)
+            if key.startswith(region_name) or region_name.startswith(key):
+                return _create_instance(scraper_cls, region_name)
+
+    # 2. 광역 관계없이 전체 레지스트리에서 완벽 일치 먼저 찾기
     for m_name, sub_dict in _METRO_REGISTRY.items():
         if region_name in sub_dict:
-            return sub_dict[region_name](region_name=region_name)
-        # 접미사 (시/군) 호환
+            return _create_instance(sub_dict[region_name], region_name)
+
+    # 3. 전체 레지스트리에서 접미사 (시/군) 호환 찾기
+    for m_name, sub_dict in _METRO_REGISTRY.items():
         for key, scraper_cls in sub_dict.items():
             if key.startswith(region_name) or region_name.startswith(key):
-                return scraper_cls(region_name=region_name)
+                return _create_instance(scraper_cls, region_name)
 
-    # 3. 범용 GenericScraper 반환 (기본 통합 스크래퍼)
+    # 4. 범용 GenericScraper 반환 (기본 통합 스크래퍼)
     from .generic import GenericLibraryScraper
     return GenericLibraryScraper(region_name, metro_name)
 
