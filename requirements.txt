@@ -1,5 +1,6 @@
 requests
 beautifulsoup4
+html5lib
 openpyxl
 urllib3
 pyinstaller

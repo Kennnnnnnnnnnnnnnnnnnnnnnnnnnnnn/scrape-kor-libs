@@ -26,11 +26,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 openpyxl urllib3 pyinstaller
+          pip install requests beautifulsoup4 html5lib openpyxl urllib3 pyinstaller
 
       - name: Build executable with PyInstaller
         run: |
-          pyinstaller --onefile --clean --noconfirm main.py
+          pyinstaller --onefile --clean --noconfirm --hidden-import=html5lib main.py
 
       - name: Verify build artifact
         shell: powershell
