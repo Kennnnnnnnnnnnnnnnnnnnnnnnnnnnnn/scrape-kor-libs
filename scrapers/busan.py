@@ -138,3 +138,141 @@ for target_name in set(BUSAN_TARGETS):
     register_scraper(target_name, BusanScraper, metro_name="부산광역시")
 
 
+class GupoScraper(LibraryScraper):
+    """부산광역시립구포도서관 전용 스크래퍼 (home.pen.go.kr/gupolib)"""
+
+    LIST_URL = "https://home.pen.go.kr/gupolib/library/searchList.do?mi=13311"
+    AJAX_URL = "https://home.pen.go.kr/gupolib/library/searchListAjax.do"
+
+    def __init__(self, region_name="구포도서관"):
+        super().__init__(
+            region_name=region_name,
+            base_url=self.LIST_URL
+        )
+
+    @staticmethod
+    def _parse_book_item(item) -> BookInfo | None:
+        """검색 결과 li 항목 하나를 BookInfo로 변환합니다."""
+        dl = item.select_one("dl")
+        if not dl:
+            return None
+
+        title_text = ""
+        author_text = ""
+        for dt in dl.select("dt"):
+            dd = dt.find_next_sibling("dd")
+            if not dd:
+                continue
+            label = dt.get_text(strip=True)
+            val = re.sub(r"\s+", " ", dd.get_text(" ", strip=True)).strip()
+            if label == "제목":
+                title_text = val
+            elif label == "저자":
+                author_text = val
+
+        if not title_text:
+            return None
+
+        info_map = {}
+        for li in item.select("ul.info_list > li"):
+            key_tag = li.select_one("strong")
+            val_tag = li.select_one("p")
+            if key_tag and val_tag:
+                info_map[key_tag.get_text(strip=True)] = re.sub(
+                    r"\s+", " ", val_tag.get_text(" ", strip=True)
+                ).strip()
+
+        book = BookInfo(region="부산광역시")
+        book.title = title_text
+        book.author = author_text
+        book.call_number = info_map.get("청구기호", "")
+        book.library = info_map.get("소장도서관", "") or "구포도서관"
+        book.location = info_map.get("소장위치", "")
+        if "부록있음" in info_map.get("부록여부", ""):
+            book.has_audio = "O"
+        return book
+
+    def search(self, title: str, author: str = "") -> tuple[int, list[BookInfo]]:
+        session = requests.Session()
+        try:
+            init_resp = session.get(self.LIST_URL, headers=self._headers, timeout=15)
+            init_resp.raise_for_status()
+            init_soup = BeautifulSoup(init_resp.text, "html.parser")
+            token_tag = init_soup.select_one("#libSearchForm input[name=csrfToken]")
+            csrf_token = token_tag.get("value", "") if token_tag else ""
+        except requests.RequestException as e:
+            print(f"  [오류] 구포도서관 초기 페이지 접속 실패: {e}")
+            session.close()
+            return 0, []
+
+        ajax_headers = self._headers.copy()
+        ajax_headers["Referer"] = self.LIST_URL
+        ajax_headers["X-Requested-With"] = "XMLHttpRequest"
+
+        all_books = []
+        total_count = 0
+        total_page = 1
+        page = 1
+
+        try:
+            while page <= total_page:
+                payload = {
+                    "csrfToken": csrf_token,
+                    "manageCode": "AB",
+                    "pageNo": str(page),
+                    "subType": "",
+                    "searchType": "search_title",
+                    "searchText": title,
+                    "searchAuthor": "search_author",
+                    "searchAuthorTxt": author,
+                    "orderByItem": "",
+                    "orderBy": "ASC",
+                    "bookType": "booksearch",
+                    "searchShelf": "",
+                    "searchIsbnIssn": "",
+                    "subjectCode": "",
+                    "searchYearStart": "",
+                    "searchYearEnd": "",
+                    "display": "50",
+                }
+                resp = session.post(self.AJAX_URL, data=payload, headers=ajax_headers, timeout=15)
+                resp.raise_for_status()
+                soup = BeautifulSoup(resp.text, "html.parser")
+
+                if page == 1:
+                    total_tag = soup.select_one("#totalCount")
+                    if total_tag and total_tag.text.strip().isdigit():
+                        total_count = int(total_tag.text.strip())
+                    page_tag = soup.select_one("#totalPage")
+                    if page_tag and page_tag.text.strip().isdigit():
+                        total_page = max(1, int(page_tag.text.strip()))
+                    if total_count == 0:
+                        return 0, []
+
+                items = soup.select("ul.bbs_book > li")
+                if not items:
+                    break
+
+                page_added = 0
+                for item in items:
+                    book = self._parse_book_item(item)
+                    if book is not None:
+                        all_books.append(book)
+                        page_added += 1
+
+                if page_added == 0:
+                    break
+                page += 1
+        except requests.RequestException as e:
+            print(f"  [오류] 구포도서관 검색 요청 실패: {e}")
+            return len(all_books), all_books
+        finally:
+            session.close()
+
+        return total_count or len(all_books), all_books
+
+
+register_scraper("구포도서관", GupoScraper, metro_name="부산광역시")
+register_scraper("부산광역시립구포도서관", GupoScraper, metro_name="부산광역시")
+
+
